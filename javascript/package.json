@@ -1,0 +1,46 @@
+{
+  "name": "braidrun-sdk",
+  "version": "1.0.0",
+  "description": "Public HTTP API for the Braidrun Workflow platform.  ## Authentication  Every request to the Open Platform API and to authenticated webhook triggers is authenticated with an **Open Platform API key**. The full token has the shape:  ``` dyk_<id>_<secret> ```  and is presented in one of three ways (in order of preference):  | Method  | Location                                            | |---------|-----------------------------------------------------| | Bearer  | `Authorization: Bearer dyk_<id>_<secret>`           | | Header  | `X-API-Key: dyk_<id>_<secret>`                      | | Query   | `?api_key=dyk_<id>_<secret>` (last resort only)     |  API keys are **scoped**. Each operation documents the scope it requires (e.g. `WORKFLOW_EXECUTE`). A key that authenticates successfully but lacks the required scope is rejected with `401`.  ### Scopes  | Scope              | Grants                                           | |--------------------|--------------------------------------------------| | `WORKFLOW_READ`    | List / read workflow definitions                 | | `WORKFLOW_EXECUTE` | Start a workflow execution                       | | `EXECUTION_READ`   | Read execution status, history and results       | | `EXECUTION_CANCEL` | Cancel a running execution                       | | `ARTIFACT_READ`    | Read execution artifact metadata                 | | `APPROVAL_RESPOND` | Read and decide `manual_approval` steps          | | `WEBHOOK_TRIGGER`  | Invoke a workflow via a webhook trigger URL       |  The **webhook management** endpoints (`/api/webhooks/_*`, excluding the trigger sub-paths) are part of the interactive product surface. They are authenticated by the browser session (JWT) or an admin service-account key, not by narrowly-scoped Open Platform keys. They are documented here because they let you configure the webhook interface programmatically.  ## Rate limiting  Authenticated endpoints may return `429 Too Many Requests` with `Retry-After`, `X-RateLimit-Limit` and `X-RateLimit-Window` response headers. Well-behaved clients should honour `Retry-After`. ",
+  "license": "Proprietary",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "babel src -d dist",
+    "prepare": "npm run build",
+    "test": "mocha --require @babel/register --recursive"
+  },
+  "browser": {
+    "fs": false
+  },
+  "dependencies": {
+    "@babel/cli": "^7.0.0",
+    "superagent": "^5.3.0"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.0.0",
+    "@babel/plugin-proposal-class-properties": "^7.0.0",
+    "@babel/plugin-proposal-decorators": "^7.0.0",
+    "@babel/plugin-proposal-do-expressions": "^7.0.0",
+    "@babel/plugin-proposal-export-default-from": "^7.0.0",
+    "@babel/plugin-proposal-export-namespace-from": "^7.0.0",
+    "@babel/plugin-proposal-function-bind": "^7.0.0",
+    "@babel/plugin-proposal-function-sent": "^7.0.0",
+    "@babel/plugin-proposal-json-strings": "^7.0.0",
+    "@babel/plugin-proposal-logical-assignment-operators": "^7.0.0",
+    "@babel/plugin-proposal-nullish-coalescing-operator": "^7.0.0",
+    "@babel/plugin-proposal-numeric-separator": "^7.0.0",
+    "@babel/plugin-proposal-optional-chaining": "^7.0.0",
+    "@babel/plugin-proposal-pipeline-operator": "^7.0.0",
+    "@babel/plugin-proposal-throw-expressions": "^7.0.0",
+    "@babel/plugin-syntax-dynamic-import": "^7.0.0",
+    "@babel/plugin-syntax-import-meta": "^7.0.0",
+    "@babel/preset-env": "^7.0.0",
+    "@babel/register": "^7.0.0",
+    "expect.js": "^0.3.1",
+    "mocha": "^8.0.1",
+    "sinon": "^7.2.0"
+  },
+  "files": [
+    "dist"
+  ]
+}

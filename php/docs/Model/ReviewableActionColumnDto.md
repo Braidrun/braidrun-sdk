@@ -1,0 +1,12 @@
+# ReviewableActionColumnDto
+
+## Properties
+
+Name | Type | Description | Notes
+------------ | ------------- | ------------- | -------------
+**key** | **string** |  |
+**label** | **string** |  | [optional]
+**type** | **string** |  | [optional] [default to 'string']
+**editable** | **bool** |  | [optional]
+
+[[Back to Model list]](../../README.md#models) [[Back to API list]](../../README.md#endpoints) [[Back to README]](../../README.md)

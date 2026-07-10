@@ -1,0 +1,4347 @@
+openapi: 3.0.3
+info:
+  contact:
+    email: support@braidrun.com
+    name: Braidrun Support
+  description: |
+    Public HTTP API for the Braidrun Workflow platform.
+
+    ## Authentication
+
+    Every request to the Open Platform API and to authenticated webhook
+    triggers is authenticated with an **Open Platform API key**. The full
+    token has the shape:
+
+    ```
+    dyk_<id>_<secret>
+    ```
+
+    and is presented in one of three ways (in order of preference):
+
+    | Method  | Location                                            |
+    |---------|-----------------------------------------------------|
+    | Bearer  | `Authorization: Bearer dyk_<id>_<secret>`           |
+    | Header  | `X-API-Key: dyk_<id>_<secret>`                      |
+    | Query   | `?api_key=dyk_<id>_<secret>` (last resort only)     |
+
+    API keys are **scoped**. Each operation documents the scope it requires
+    (e.g. `WORKFLOW_EXECUTE`). A key that authenticates successfully but lacks
+    the required scope is rejected with `401`.
+
+    ### Scopes
+
+    | Scope              | Grants                                           |
+    |--------------------|--------------------------------------------------|
+    | `WORKFLOW_READ`    | List / read workflow definitions                 |
+    | `WORKFLOW_EXECUTE` | Start a workflow execution                       |
+    | `EXECUTION_READ`   | Read execution status, history and results       |
+    | `EXECUTION_CANCEL` | Cancel a running execution                       |
+    | `ARTIFACT_READ`    | Read execution artifact metadata                 |
+    | `APPROVAL_RESPOND` | Read and decide `manual_approval` steps          |
+    | `WEBHOOK_TRIGGER`  | Invoke a workflow via a webhook trigger URL       |
+
+    The **webhook management** endpoints (`/api/webhooks/*`, excluding the
+    trigger sub-paths) are part of the interactive product surface. They are
+    authenticated by the browser session (JWT) or an admin service-account
+    key, not by narrowly-scoped Open Platform keys. They are documented here
+    because they let you configure the webhook interface programmatically.
+
+    ## Rate limiting
+
+    Authenticated endpoints may return `429 Too Many Requests` with
+    `Retry-After`, `X-RateLimit-Limit` and `X-RateLimit-Window` response
+    headers. Well-behaved clients should honour `Retry-After`.
+  license:
+    name: Proprietary
+  title: Braidrun Workflow — Web API & Webhooks
+  version: 1.0.0
+servers:
+- description: Production
+  url: https://braidrun.com
+- description: Local development (default backend bind port)
+  url: http://localhost:8090
+security:
+- ApiKeyAuth: []
+- ApiKeyHeader: []
+- ApiKeyQuery: []
+tags:
+- description: "List and read workflow definitions, and start executions."
+  name: Workflows
+- description: Read execution status/results and cancel running executions.
+  name: Executions
+- description: Read and respond to `manual_approval` steps.
+  name: Approvals
+- description: Read metadata for artifacts produced by an execution.
+  name: Artifacts
+- description: |
+    Create, read, update and delete webhook registrations, and read their delivery statistics. Authenticated by the interactive session.
+  name: Webhook Management
+- description: |
+    Public, per-webhook endpoints that start a workflow run (or respond to an approval) when called by an upstream system.
+  name: Webhook Triggers
+paths:
+  /api/v1/workflows:
+    get:
+      description: |
+        Returns every workflow visible to the API key's owner.
+
+        * Without `page`/`size` the response is a `WorkflowListEnvelope`
+          (`{ workflows, total }`).
+        * With `page` and/or `size` the response is a page envelope
+          (`{ items, total, page, size }`).
+
+        **Required scope:** `WORKFLOW_READ`.
+      operationId: listWorkflows
+      parameters:
+      - description: 1-based page number. Omit for the un-paginated response.
+        explode: true
+        in: query
+        name: page
+        required: false
+        schema:
+          format: int32
+          minimum: 1
+          type: integer
+        style: form
+      - description: Page size. Omit for the un-paginated response.
+        explode: true
+        in: query
+        name: size
+        required: false
+        schema:
+          format: int32
+          minimum: 1
+          type: integer
+        style: form
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/listWorkflows_200_response"
+          description: Workflows listed successfully.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "The API key is missing, invalid, expired, or lacks the required\
+            \ scope."
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimitError"
+          description: Rate limit exceeded.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Limit:
+              description: The request limit for the window.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Window:
+              description: The rate-limit window (e.g. `1m`).
+              explode: false
+              schema:
+                type: string
+              style: simple
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: An unexpected server error occurred.
+      summary: List the caller's workflows
+      tags:
+      - Workflows
+  /api/v1/workflows/{id}:
+    get:
+      description: |
+        Returns the full workflow definition, including its module contract
+        (declared inputs/outputs) when the workflow is published as a module.
+
+        **Required scope:** `WORKFLOW_READ`.
+      operationId: getWorkflow
+      parameters:
+      - description: The workflow id.
+        explode: false
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkflowDto"
+          description: Workflow found.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "The API key is missing, invalid, expired, or lacks the required\
+            \ scope."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The requested resource was not found.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimitError"
+          description: Rate limit exceeded.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Limit:
+              description: The request limit for the window.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Window:
+              description: The rate-limit window (e.g. `1m`).
+              explode: false
+              schema:
+                type: string
+              style: simple
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: An unexpected server error occurred.
+      summary: Get a single workflow definition
+      tags:
+      - Workflows
+  /api/v1/workflows/{id}/executions:
+    post:
+      description: |
+        Starts a new asynchronous execution of the workflow. The response is
+        returned immediately (`202 Accepted`) with an execution id; poll
+        `GET /api/v1/executions/{id}` for progress.
+
+        **Required scope:** `WORKFLOW_EXECUTE`.
+      operationId: executeWorkflow
+      parameters:
+      - description: The workflow id.
+        explode: false
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+        style: simple
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExecuteWorkflowRequest"
+        required: false
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExecutionResponse"
+          description: Execution accepted and started.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The request was malformed or failed validation.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "The API key is missing, invalid, expired, or lacks the required\
+            \ scope."
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelRegionRestrictedError"
+          description: |
+            The requested model is not available in the caller's region.
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The requested resource was not found.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimitError"
+          description: Rate limit exceeded.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Limit:
+              description: The request limit for the window.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Window:
+              description: The rate-limit window (e.g. `1m`).
+              explode: false
+              schema:
+                type: string
+              style: simple
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: An unexpected server error occurred.
+      summary: Start a workflow execution
+      tags:
+      - Workflows
+  /api/v1/executions:
+    get:
+      description: |
+        Returns a page of executions owned by / accessible to the API key's
+        owner, most recent first.
+
+        **Required scope:** `EXECUTION_READ`.
+      operationId: listExecutions
+      parameters:
+      - description: 1-based page number. Omit for the un-paginated response.
+        explode: true
+        in: query
+        name: page
+        required: false
+        schema:
+          format: int32
+          minimum: 1
+          type: integer
+        style: form
+      - description: Page size. Omit for the un-paginated response.
+        explode: true
+        in: query
+        name: size
+        required: false
+        schema:
+          format: int32
+          minimum: 1
+          type: integer
+        style: form
+      - description: Restrict the list to executions of this workflow.
+        explode: true
+        in: query
+        name: workflowId
+        required: false
+        schema:
+          type: string
+        style: form
+      - description: Restrict the list to executions with this status.
+        explode: true
+        in: query
+        name: status
+        required: false
+        schema:
+          $ref: "#/components/schemas/ExecutionStatusEnum"
+        style: form
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedExecutions"
+          description: Executions listed successfully.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "The API key is missing, invalid, expired, or lacks the required\
+            \ scope."
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimitError"
+          description: Rate limit exceeded.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Limit:
+              description: The request limit for the window.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Window:
+              description: The rate-limit window (e.g. `1m`).
+              explode: false
+              schema:
+                type: string
+              style: simple
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: An unexpected server error occurred.
+      summary: List executions
+      tags:
+      - Executions
+  /api/v1/executions/{id}:
+    get:
+      description: |
+        Returns the current status of an execution, including per-step
+        progress.
+
+        **Required scope:** `EXECUTION_READ`.
+      operationId: getExecution
+      parameters:
+      - description: The execution id.
+        explode: false
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExecutionStatus"
+          description: Execution found.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "The API key is missing, invalid, expired, or lacks the required\
+            \ scope."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The requested resource was not found.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimitError"
+          description: Rate limit exceeded.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Limit:
+              description: The request limit for the window.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Window:
+              description: The rate-limit window (e.g. `1m`).
+              explode: false
+              schema:
+                type: string
+              style: simple
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: An unexpected server error occurred.
+      summary: Get execution status
+      tags:
+      - Executions
+  /api/v1/executions/{id}/result:
+    get:
+      description: |
+        Returns the execution's step results and terminal status. Available
+        once the execution has produced results (typically after it reaches a
+        terminal state).
+
+        **Required scope:** `EXECUTION_READ`.
+      operationId: getExecutionResult
+      parameters:
+      - description: The execution id.
+        explode: false
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExecutionResult"
+          description: Execution result found.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "The API key is missing, invalid, expired, or lacks the required\
+            \ scope."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The requested resource was not found.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimitError"
+          description: Rate limit exceeded.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Limit:
+              description: The request limit for the window.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Window:
+              description: The rate-limit window (e.g. `1m`).
+              explode: false
+              schema:
+                type: string
+              style: simple
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: An unexpected server error occurred.
+      summary: Get the final result of an execution
+      tags:
+      - Executions
+  /api/v1/executions/{id}/cancel:
+    post:
+      description: |
+        Requests cancellation of a running execution. Returns `404` if the
+        execution does not exist or is already in a state that cannot be
+        cancelled.
+
+        **Required scope:** `EXECUTION_CANCEL`.
+      operationId: cancelExecution
+      parameters:
+      - description: The execution id.
+        explode: false
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CancelExecutionResponse"
+          description: Cancellation accepted.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "The API key is missing, invalid, expired, or lacks the required\
+            \ scope."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The requested resource was not found.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimitError"
+          description: Rate limit exceeded.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Limit:
+              description: The request limit for the window.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Window:
+              description: The rate-limit window (e.g. `1m`).
+              explode: false
+              schema:
+                type: string
+              style: simple
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: An unexpected server error occurred.
+      summary: Cancel a running execution
+      tags:
+      - Executions
+  /api/v1/approvals:
+    get:
+      description: |
+        Lists approvals the caller may see. Item-level review data is stripped
+        from the list response to keep it small; fetch a single approval to
+        get the full `reviewableGroups[].items`.
+
+        **Required scope:** `APPROVAL_RESPOND`.
+      operationId: listApprovals
+      parameters:
+      - description: Filter by approval status (e.g. `PENDING`).
+        explode: true
+        in: query
+        name: status
+        required: false
+        schema:
+          $ref: "#/components/schemas/ApprovalStatusEnum"
+        style: form
+      - description: 1-based page number. Omit for the un-paginated response.
+        explode: true
+        in: query
+        name: page
+        required: false
+        schema:
+          format: int32
+          minimum: 1
+          type: integer
+        style: form
+      - description: Page size. Omit for the un-paginated response.
+        explode: true
+        in: query
+        name: size
+        required: false
+        schema:
+          format: int32
+          minimum: 1
+          type: integer
+        style: form
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApprovalListResponse"
+          description: Approvals listed successfully.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "The API key is missing, invalid, expired, or lacks the required\
+            \ scope."
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimitError"
+          description: Rate limit exceeded.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Limit:
+              description: The request limit for the window.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Window:
+              description: The rate-limit window (e.g. `1m`).
+              explode: false
+              schema:
+                type: string
+              style: simple
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: An unexpected server error occurred.
+      summary: List approvals
+      tags:
+      - Approvals
+  /api/v1/approvals/execution/{executionId}:
+    get:
+      description: |
+        Lists the approvals raised by a single execution. As with the top-level
+        list, item-level review data is stripped.
+
+        **Required scope:** `APPROVAL_RESPOND`.
+      operationId: listExecutionApprovals
+      parameters:
+      - description: The execution whose approvals should be listed.
+        explode: false
+        in: path
+        name: executionId
+        required: true
+        schema:
+          type: string
+        style: simple
+      - description: 1-based page number. Omit for the un-paginated response.
+        explode: true
+        in: query
+        name: page
+        required: false
+        schema:
+          format: int32
+          minimum: 1
+          type: integer
+        style: form
+      - description: Page size. Omit for the un-paginated response.
+        explode: true
+        in: query
+        name: size
+        required: false
+        schema:
+          format: int32
+          minimum: 1
+          type: integer
+        style: form
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApprovalListResponse"
+          description: Approvals listed successfully.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "The API key is missing, invalid, expired, or lacks the required\
+            \ scope."
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimitError"
+          description: Rate limit exceeded.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Limit:
+              description: The request limit for the window.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Window:
+              description: The rate-limit window (e.g. `1m`).
+              explode: false
+              schema:
+                type: string
+              style: simple
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: An unexpected server error occurred.
+      summary: List approvals for one execution
+      tags:
+      - Approvals
+  /api/v1/approvals/{approvalId}:
+    get:
+      description: |
+        Returns one approval with its full `reviewableGroups[].items` payload.
+
+        **Required scope:** `APPROVAL_RESPOND`.
+      operationId: getApproval
+      parameters:
+      - description: The approval id.
+        explode: false
+        in: path
+        name: approvalId
+        required: true
+        schema:
+          type: string
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApprovalRecord"
+          description: Approval found.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "The API key is missing, invalid, expired, or lacks the required\
+            \ scope."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The requested resource was not found.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimitError"
+          description: Rate limit exceeded.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Limit:
+              description: The request limit for the window.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Window:
+              description: The rate-limit window (e.g. `1m`).
+              explode: false
+              schema:
+                type: string
+              style: simple
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: An unexpected server error occurred.
+      summary: Get a single approval
+      tags:
+      - Approvals
+  /api/v1/approvals/{approvalId}/approve:
+    post:
+      description: |
+        Approves a pending approval. Optionally attaches a comment and an
+        edited subset of reviewable items.
+
+        **Required scope:** `APPROVAL_RESPOND`.
+      operationId: approveApproval
+      parameters:
+      - description: The approval id.
+        explode: false
+        in: path
+        name: approvalId
+        required: true
+        schema:
+          type: string
+        style: simple
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApprovalDecisionRequest"
+        required: false
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApprovalRecord"
+          description: Approval recorded.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The request was malformed or failed validation.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "The API key is missing, invalid, expired, or lacks the required\
+            \ scope."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The requested resource was not found.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimitError"
+          description: Rate limit exceeded.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Limit:
+              description: The request limit for the window.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Window:
+              description: The rate-limit window (e.g. `1m`).
+              explode: false
+              schema:
+                type: string
+              style: simple
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: An unexpected server error occurred.
+      summary: Approve an approval
+      tags:
+      - Approvals
+  /api/v1/approvals/{approvalId}/reject:
+    post:
+      description: |
+        Rejects a pending approval, optionally attaching a comment.
+
+        **Required scope:** `APPROVAL_RESPOND`.
+      operationId: rejectApproval
+      parameters:
+      - description: The approval id.
+        explode: false
+        in: path
+        name: approvalId
+        required: true
+        schema:
+          type: string
+        style: simple
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApprovalDecisionRequest"
+        required: false
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApprovalRecord"
+          description: Rejection recorded.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "The API key is missing, invalid, expired, or lacks the required\
+            \ scope."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The requested resource was not found.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimitError"
+          description: Rate limit exceeded.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Limit:
+              description: The request limit for the window.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Window:
+              description: The rate-limit window (e.g. `1m`).
+              explode: false
+              schema:
+                type: string
+              style: simple
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: An unexpected server error occurred.
+      summary: Reject an approval
+      tags:
+      - Approvals
+  /api/v1/executions/{id}/artifacts:
+    get:
+      description: |
+        Returns metadata for every artifact produced by the execution. Use the
+        `downloadUrl` on each artifact to fetch its content.
+
+        **Required scope:** `ARTIFACT_READ`.
+      operationId: listExecutionArtifacts
+      parameters:
+      - description: The execution id.
+        explode: false
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactListEnvelope"
+          description: Artifacts listed successfully.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "The API key is missing, invalid, expired, or lacks the required\
+            \ scope."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The requested resource was not found.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimitError"
+          description: Rate limit exceeded.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Limit:
+              description: The request limit for the window.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Window:
+              description: The rate-limit window (e.g. `1m`).
+              explode: false
+              schema:
+                type: string
+              style: simple
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: An unexpected server error occurred.
+      summary: List artifacts produced by an execution
+      tags:
+      - Artifacts
+  /api/v1/executions/{id}/artifacts/{aid}:
+    get:
+      description: |
+        Returns metadata for one artifact.
+
+        **Required scope:** `ARTIFACT_READ`.
+      operationId: getExecutionArtifact
+      parameters:
+      - description: The execution id.
+        explode: false
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+        style: simple
+      - description: The artifact id.
+        explode: false
+        in: path
+        name: aid
+        required: true
+        schema:
+          type: string
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactDto"
+          description: Artifact found.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "The API key is missing, invalid, expired, or lacks the required\
+            \ scope."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The requested resource was not found.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimitError"
+          description: Rate limit exceeded.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Limit:
+              description: The request limit for the window.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Window:
+              description: The rate-limit window (e.g. `1m`).
+              explode: false
+              schema:
+                type: string
+              style: simple
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: An unexpected server error occurred.
+      summary: Get a single artifact's metadata
+      tags:
+      - Artifacts
+  /api/webhooks:
+    get:
+      description: |
+        Lists every webhook registration owned by the caller.
+
+        * Without `page`/`size` the response is a bare array of webhooks.
+        * With `page`/`size` the response is a page envelope.
+      operationId: listWebhooks
+      parameters:
+      - description: 1-based page number. Omit for the un-paginated response.
+        explode: true
+        in: query
+        name: page
+        required: false
+        schema:
+          format: int32
+          minimum: 1
+          type: integer
+        style: form
+      - description: Page size. Omit for the un-paginated response.
+        explode: true
+        in: query
+        name: size
+        required: false
+        schema:
+          format: int32
+          minimum: 1
+          type: integer
+        style: form
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/listWebhooks_200_response"
+          description: Webhooks listed successfully.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "The API key is missing, invalid, expired, or lacks the required\
+            \ scope."
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: An unexpected server error occurred.
+      security:
+      - SessionAuth: []
+      summary: List the caller's webhooks
+      tags:
+      - Webhook Management
+    post:
+      description: |
+        Creates a webhook registration bound to a workflow. Prefer binding the
+        webhook to an API key (`apiKeyId`) over the legacy HMAC `secretKey`.
+
+        May be rejected by plan/quota feature gates (`402`/`403`).
+      operationId: createWebhook
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateWebhookRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookRegistration"
+          description: Webhook created.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The request was malformed or failed validation.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "The API key is missing, invalid, expired, or lacks the required\
+            \ scope."
+        "402":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The account's plan does not permit creating more webhooks.
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: This feature is not available for the account.
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The requested resource was not found.
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: An unexpected server error occurred.
+      security:
+      - SessionAuth: []
+      summary: Create a webhook
+      tags:
+      - Webhook Management
+  /api/webhooks/{webhookId}:
+    delete:
+      operationId: deleteWebhook
+      parameters:
+      - description: The webhook id.
+        explode: false
+        in: path
+        name: webhookId
+        required: true
+        schema:
+          type: string
+        style: simple
+      responses:
+        "204":
+          description: Webhook deleted.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "The API key is missing, invalid, expired, or lacks the required\
+            \ scope."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The requested resource was not found.
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: An unexpected server error occurred.
+      security:
+      - SessionAuth: []
+      summary: Delete a webhook
+      tags:
+      - Webhook Management
+    get:
+      operationId: getWebhook
+      parameters:
+      - description: The webhook id.
+        explode: false
+        in: path
+        name: webhookId
+        required: true
+        schema:
+          type: string
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookRegistration"
+          description: Webhook found.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "The API key is missing, invalid, expired, or lacks the required\
+            \ scope."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The requested resource was not found.
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: An unexpected server error occurred.
+      security:
+      - SessionAuth: []
+      summary: Get a webhook by id
+      tags:
+      - Webhook Management
+    put:
+      description: |
+        Updates a webhook. Only the fields present in the request body are
+        changed. Set `clearApiKeyId: true` to detach a bound API key and fall
+        back to legacy HMAC auth.
+      operationId: updateWebhook
+      parameters:
+      - description: The webhook id.
+        explode: false
+        in: path
+        name: webhookId
+        required: true
+        schema:
+          type: string
+        style: simple
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateWebhookRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookRegistration"
+          description: Webhook updated.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The request was malformed or failed validation.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "The API key is missing, invalid, expired, or lacks the required\
+            \ scope."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The requested resource was not found.
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: An unexpected server error occurred.
+      security:
+      - SessionAuth: []
+      summary: Update a webhook
+      tags:
+      - Webhook Management
+  /api/webhooks/{webhookId}/stats:
+    get:
+      description: |
+        Returns time-bucketed delivery statistics (success/failure counts,
+        latency percentiles, breakdowns) for a single webhook.
+      operationId: getWebhookStats
+      parameters:
+      - description: The webhook id.
+        explode: false
+        in: path
+        name: webhookId
+        required: true
+        schema:
+          type: string
+        style: simple
+      - description: Time window to report over. Defaults to `7d`.
+        explode: true
+        in: query
+        name: range
+        required: false
+        schema:
+          default: 7d
+          enum:
+          - 24h
+          - 7d
+          - 30d
+          type: string
+        style: form
+      - description: |
+          Bucket size. Defaults to `hour` for the `24h` range and `day` otherwise.
+        explode: true
+        in: query
+        name: granularity
+        required: false
+        schema:
+          enum:
+          - hour
+          - day
+          type: string
+        style: form
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookStatsResponse"
+          description: Statistics returned.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "The API key is missing, invalid, expired, or lacks the required\
+            \ scope."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The requested resource was not found.
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: An unexpected server error occurred.
+      security:
+      - SessionAuth: []
+      summary: Get delivery statistics for a webhook
+      tags:
+      - Webhook Management
+  /api/webhooks/workflows/{workflowId}:
+    get:
+      description: |
+        Lists the webhooks registered against a single workflow.
+
+        * Without `page`/`size` the response is a bare array of webhooks.
+        * With `page`/`size` the response is a page envelope.
+      operationId: listWorkflowWebhooks
+      parameters:
+      - description: The workflow id.
+        explode: false
+        in: path
+        name: workflowId
+        required: true
+        schema:
+          type: string
+        style: simple
+      - description: 1-based page number. Omit for the un-paginated response.
+        explode: true
+        in: query
+        name: page
+        required: false
+        schema:
+          format: int32
+          minimum: 1
+          type: integer
+        style: form
+      - description: Page size. Omit for the un-paginated response.
+        explode: true
+        in: query
+        name: size
+        required: false
+        schema:
+          format: int32
+          minimum: 1
+          type: integer
+        style: form
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/listWebhooks_200_response"
+          description: Webhooks listed successfully.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "The API key is missing, invalid, expired, or lacks the required\
+            \ scope."
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: An unexpected server error occurred.
+      security:
+      - SessionAuth: []
+      summary: List a workflow's webhooks
+      tags:
+      - Webhook Management
+  /api/webhooks/{webhookId}/trigger:
+    post:
+      description: |
+        Starts an execution of the workflow bound to this webhook. This is the
+        canonical public trigger URL.
+
+        **Authentication is per-webhook** and depends on how the webhook was
+        configured:
+
+        * If the webhook is bound to an API key (`apiKeyId`), send that key as
+          a bearer token. The key must carry the `WEBHOOK_TRIGGER` scope.
+        * If the webhook uses a legacy HMAC secret (`secretKey`), send the
+          hex HMAC-SHA256 of the raw request body in the `X-Webhook-Signature`
+          header.
+        * If the webhook has neither configured, the trigger is unauthenticated.
+
+        The request body is an arbitrary JSON object; the webhook's
+        `variableMapping` decides how its fields become workflow inputs. The
+        payload is capped at 1 MB.
+      operationId: triggerWebhook
+      parameters:
+      - description: The webhook id.
+        explode: false
+        in: path
+        name: webhookId
+        required: true
+        schema:
+          type: string
+        style: simple
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookTriggerPayload"
+        required: false
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookTriggerResponse"
+          description: Workflow execution started.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Invalid JSON payload.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Invalid credentials for this webhook.
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The request's source IP is not in the webhook's allow-list.
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The requested resource was not found.
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The webhook is disabled.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimitError"
+          description: Rate limit exceeded.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Limit:
+              description: The request limit for the window.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Window:
+              description: The rate-limit window (e.g. `1m`).
+              explode: false
+              schema:
+                type: string
+              style: simple
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: An unexpected server error occurred.
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyHeader: []
+      - ApiKeyQuery: []
+      - WebhookSignature: []
+      - {}
+      summary: Trigger a workflow via its webhook
+      tags:
+      - Webhook Triggers
+  /api/webhook-trigger/{webhookId}:
+    post:
+      description: |
+        Legacy trigger URL, functionally identical to
+        `POST /api/webhooks/{webhookId}/trigger`. Retained for existing
+        deployments that stored only the webhook id.
+      operationId: triggerWebhookLegacy
+      parameters:
+      - description: The webhook id.
+        explode: false
+        in: path
+        name: webhookId
+        required: true
+        schema:
+          type: string
+        style: simple
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookTriggerPayload"
+        required: false
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookTriggerResponse"
+          description: Workflow execution started.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Invalid JSON payload.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Invalid credentials for this webhook.
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The request's source IP is not in the webhook's allow-list.
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The requested resource was not found.
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: The webhook is disabled.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimitError"
+          description: Rate limit exceeded.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Limit:
+              description: The request limit for the window.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Window:
+              description: The rate-limit window (e.g. `1m`).
+              explode: false
+              schema:
+                type: string
+              style: simple
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: An unexpected server error occurred.
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyHeader: []
+      - ApiKeyQuery: []
+      - WebhookSignature: []
+      - {}
+      summary: Trigger a workflow via its webhook (legacy URL)
+      tags:
+      - Webhook Triggers
+  /api/webhook-trigger/approval:
+    post:
+      description: |
+        Records an approval decision on behalf of the API key's owner. The key
+        must carry the `APPROVAL_RESPOND` scope, and its owner must be an
+        authorized approver for the referenced approval.
+
+        The request body is capped at 64 KB.
+      operationId: respondToApprovalViaWebhook
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApprovalWebhookRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApprovalWebhookResult"
+          description: Decision recorded.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApprovalWebhookResult"
+          description: Invalid body or decision value.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Invalid or unauthorized API key.
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApprovalWebhookResult"
+          description: The key owner is not an authorized approver.
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApprovalWebhookResult"
+          description: Approval not found or not accessible.
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApprovalWebhookResult"
+          description: The approval has already been decided.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimitError"
+          description: Rate limit exceeded.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Limit:
+              description: The request limit for the window.
+              explode: false
+              schema:
+                format: int32
+                type: integer
+              style: simple
+            X-RateLimit-Window:
+              description: The rate-limit window (e.g. `1m`).
+              explode: false
+              schema:
+                type: string
+              style: simple
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: An unexpected server error occurred.
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyHeader: []
+      - ApiKeyQuery: []
+      summary: Approve or reject an approval via webhook
+      tags:
+      - Webhook Triggers
+  /api/webhook-trigger/approval/{approvalId}/{decision}:
+    get:
+      description: |
+        A GET-friendly, two-step variant of the approval webhook intended for
+        one-click links in email / Slack / Telegram messages. **This endpoint
+        returns an HTML page, not JSON**, and is therefore of limited use to a
+        generated SDK — it is documented for completeness.
+
+        * A first GET without `?confirm=1` renders a confirmation page and
+          performs no action (so link-preview bots cannot decide on the user's
+          behalf).
+        * A GET with `?confirm=1` records the decision.
+
+        The API key (scope `APPROVAL_RESPOND`) is supplied via bearer header,
+        `X-API-Key`, or the `api_key` query parameter.
+      operationId: respondToApprovalViaLink
+      parameters:
+      - description: The approval id.
+        explode: false
+        in: path
+        name: approvalId
+        required: true
+        schema:
+          type: string
+        style: simple
+      - description: The decision to record.
+        explode: false
+        in: path
+        name: decision
+        required: true
+        schema:
+          enum:
+          - approve
+          - reject
+          type: string
+        style: simple
+      - description: Set to `1` to actually record the decision.
+        explode: true
+        in: query
+        name: confirm
+        required: false
+        schema:
+          enum:
+          - "1"
+          type: string
+        style: form
+      - description: Optional comment to attach to the decision.
+        explode: true
+        in: query
+        name: comment
+        required: false
+        schema:
+          type: string
+        style: form
+      responses:
+        "200":
+          content:
+            text/html:
+              schema:
+                type: string
+          description: Confirmation page or result page.
+        "401":
+          content:
+            text/html:
+              schema:
+                type: string
+          description: API key invalid or missing the `APPROVAL_RESPOND` scope.
+        "429":
+          content:
+            text/html:
+              schema:
+                type: string
+          description: Rate limit exceeded.
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyHeader: []
+      - ApiKeyQuery: []
+      summary: Approve or reject an approval via a one-click link (returns HTML)
+      tags:
+      - Webhook Triggers
+components:
+  parameters:
+    PageParam:
+      description: 1-based page number. Omit for the un-paginated response.
+      explode: true
+      in: query
+      name: page
+      required: false
+      schema:
+        format: int32
+        minimum: 1
+        type: integer
+      style: form
+    SizeParam:
+      description: Page size. Omit for the un-paginated response.
+      explode: true
+      in: query
+      name: size
+      required: false
+      schema:
+        format: int32
+        minimum: 1
+        type: integer
+      style: form
+    WorkflowId:
+      description: The workflow id.
+      explode: false
+      in: path
+      name: id
+      required: true
+      schema:
+        type: string
+      style: simple
+    WorkflowIdPath:
+      description: The workflow id.
+      explode: false
+      in: path
+      name: workflowId
+      required: true
+      schema:
+        type: string
+      style: simple
+    ExecutionId:
+      description: The execution id.
+      explode: false
+      in: path
+      name: id
+      required: true
+      schema:
+        type: string
+      style: simple
+    ApprovalId:
+      description: The approval id.
+      explode: false
+      in: path
+      name: approvalId
+      required: true
+      schema:
+        type: string
+      style: simple
+    WebhookId:
+      description: The webhook id.
+      explode: false
+      in: path
+      name: webhookId
+      required: true
+      schema:
+        type: string
+      style: simple
+  responses:
+    BadRequest:
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+      description: The request was malformed or failed validation.
+    Unauthorized:
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+      description: "The API key is missing, invalid, expired, or lacks the required\
+        \ scope."
+    NotFound:
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+      description: The requested resource was not found.
+    RateLimited:
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/RateLimitError"
+      description: Rate limit exceeded.
+      headers:
+        Retry-After:
+          description: Seconds to wait before retrying.
+          explode: false
+          schema:
+            format: int32
+            type: integer
+          style: simple
+        X-RateLimit-Limit:
+          description: The request limit for the window.
+          explode: false
+          schema:
+            format: int32
+            type: integer
+          style: simple
+        X-RateLimit-Window:
+          description: The rate-limit window (e.g. `1m`).
+          explode: false
+          schema:
+            type: string
+          style: simple
+    InternalError:
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+      description: An unexpected server error occurred.
+  schemas:
+    ErrorResponse:
+      description: Standard error envelope.
+      example:
+        error: error
+      properties:
+        error:
+          description: Human-readable error message.
+          type: string
+      required:
+      - error
+      type: object
+    RateLimitError:
+      example:
+        error: Rate limit exceeded
+        window: window
+        limit: 5
+        retryAfterSeconds: 5
+      properties:
+        error:
+          example: Rate limit exceeded
+          type: string
+        window:
+          description: The rate-limit window (e.g. `1m`).
+          type: string
+        limit:
+          description: The request limit for the window.
+          format: int32
+          type: integer
+        retryAfterSeconds:
+          description: Seconds to wait before retrying.
+          format: int32
+          type: integer
+      required:
+      - error
+      type: object
+    ModelRegionRestrictedError:
+      description: |
+        Returned when a workflow uses a model that is not permitted in the caller's region.
+      example:
+        error: error
+        code: model_region_restricted
+        countryCode: countryCode
+        policy: policy
+        sourceUrl: sourceUrl
+      properties:
+        error:
+          type: string
+        code:
+          example: model_region_restricted
+          type: string
+        countryCode:
+          description: The ISO country code that triggered the restriction.
+          type: string
+        policy:
+          description: The policy that disallows the model.
+          type: string
+        sourceUrl:
+          description: Reference URL for the policy.
+          type: string
+      required:
+      - code
+      - error
+      type: object
+    StringMap:
+      additionalProperties:
+        type: string
+      description: A map of string keys to string values.
+      type: object
+    JsonObject:
+      additionalProperties: true
+      description: An arbitrary JSON object.
+      type: object
+    JsonArray:
+      description: An arbitrary JSON array.
+      items: {}
+      type: array
+    ExecutionStatusEnum:
+      description: Lifecycle state of an execution.
+      enum:
+      - PENDING
+      - RUNNING
+      - COMPLETED
+      - FAILED
+      - CANCELLED
+      - INTERRUPTED
+      type: string
+    ApprovalStatusEnum:
+      description: Lifecycle state of an approval.
+      enum:
+      - PENDING
+      - APPROVED
+      - REJECTED
+      - EXPIRED
+      type: string
+    WorkflowDto:
+      description: |
+        A workflow definition. The top-level, integration-relevant fields are
+        typed here; the deeply-nested authoring structures (`agents`,
+        `workflow` steps, and the various config blocks) are represented as
+        opaque JSON objects because they are internal to the workflow editor
+        and not part of the stable API contract.
+      example:
+        id: id
+        name: name
+        version: version
+        description: description
+        ownerId: ownerId
+        variables:
+          key: variables
+        variable_types:
+          key: variable_types
+        variable_tags:
+          key: variable_tags
+        agents:
+          key: ""
+        workflow:
+        - null
+        - null
+        errorHandling: ""
+        timeout: ""
+        directoryIsolation: ""
+        concurrency: ""
+        knowledgeBase: ""
+        globalAgent: ""
+        codePreamble:
+          key: ""
+        createdAt: 0
+        updatedAt: 6
+        tags:
+        - tags
+        - tags
+        category: category
+        folderPath: folderPath
+        module: ""
+        permissions: ""
+        recovery: ""
+        proxy: ""
+        marketplaceLink: ""
+        sourceTemplateId: sourceTemplateId
+        sourceTemplateVersion: sourceTemplateVersion
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        version:
+          type: string
+        description:
+          type: string
+        ownerId:
+          type: string
+        variables:
+          additionalProperties:
+            type: string
+          description: A map of string keys to string values.
+          type: object
+        variable_types:
+          additionalProperties:
+            type: string
+          description: A map of string keys to string values.
+          type: object
+        variable_tags:
+          additionalProperties:
+            type: string
+          description: A map of string keys to string values.
+          type: object
+        agents:
+          additionalProperties: true
+          description: Agent definitions keyed by agent name (opaque authoring structure).
+          type: object
+        workflow:
+          description: Ordered workflow steps (opaque authoring structure).
+          items:
+            $ref: "#/components/schemas/JsonObject"
+          type: array
+        errorHandling:
+          allOf:
+          - $ref: "#/components/schemas/JsonObject"
+          nullable: true
+        timeout:
+          allOf:
+          - $ref: "#/components/schemas/JsonObject"
+          nullable: true
+        directoryIsolation:
+          allOf:
+          - $ref: "#/components/schemas/JsonObject"
+          nullable: true
+        concurrency:
+          allOf:
+          - $ref: "#/components/schemas/JsonObject"
+          nullable: true
+        knowledgeBase:
+          allOf:
+          - $ref: "#/components/schemas/JsonObject"
+          nullable: true
+        globalAgent:
+          allOf:
+          - $ref: "#/components/schemas/JsonObject"
+          nullable: true
+        codePreamble:
+          additionalProperties: true
+          description: Per-language code preamble config (opaque authoring structure).
+          nullable: true
+          type: object
+        createdAt:
+          description: Creation time (epoch ms).
+          format: int64
+          type: integer
+        updatedAt:
+          description: Last update time (epoch ms).
+          format: int64
+          type: integer
+        tags:
+          items:
+            type: string
+          type: array
+        category:
+          nullable: true
+          type: string
+        folderPath:
+          description: UI folder path. Empty/null means root.
+          nullable: true
+          type: string
+        module:
+          allOf:
+          - $ref: "#/components/schemas/WorkflowModuleContractDto"
+          nullable: true
+        permissions:
+          allOf:
+          - $ref: "#/components/schemas/WorkflowPermissionsDto"
+          nullable: true
+        recovery:
+          allOf:
+          - $ref: "#/components/schemas/JsonObject"
+          nullable: true
+        proxy:
+          allOf:
+          - $ref: "#/components/schemas/JsonObject"
+          nullable: true
+        marketplaceLink:
+          allOf:
+          - $ref: "#/components/schemas/JsonObject"
+          nullable: true
+        sourceTemplateId:
+          nullable: true
+          type: string
+        sourceTemplateVersion:
+          nullable: true
+          type: string
+      required:
+      - description
+      - id
+      - name
+      - version
+      type: object
+    WorkflowPermissionsDto:
+      description: Per-request permission matrix for the current caller.
+      properties:
+        canView:
+          type: boolean
+        canExecute:
+          type: boolean
+        canEdit:
+          type: boolean
+        canShare:
+          type: boolean
+        canDelete:
+          type: boolean
+      type: object
+    WorkflowModuleContractDto:
+      description: |
+        Declares a workflow as a reusable module with a typed input/output contract.
+      properties:
+        enabled:
+          type: boolean
+        displayName:
+          nullable: true
+          type: string
+        description:
+          nullable: true
+          type: string
+        category:
+          nullable: true
+          type: string
+        icon:
+          nullable: true
+          type: string
+        tags:
+          items:
+            type: string
+          type: array
+        inputs:
+          items:
+            $ref: "#/components/schemas/ModuleInputSpecDto"
+          type: array
+        outputs:
+          items:
+            $ref: "#/components/schemas/ModuleOutputSpecDto"
+          type: array
+        contractVersion:
+          type: string
+        deprecated:
+          type: boolean
+        deprecationNote:
+          nullable: true
+          type: string
+        examples:
+          items:
+            $ref: "#/components/schemas/ModuleUsageExampleDto"
+          type: array
+      type: object
+    ModuleInputSpecDto:
+      properties:
+        name:
+          type: string
+        type:
+          default: string
+          type: string
+        required:
+          type: boolean
+        default:
+          nullable: true
+          type: string
+        description:
+          nullable: true
+          type: string
+        example:
+          nullable: true
+          type: string
+        mapsToVariable:
+          nullable: true
+          type: string
+        allowedValues:
+          items:
+            type: string
+          nullable: true
+          type: array
+        min:
+          format: double
+          nullable: true
+          type: number
+        max:
+          format: double
+          nullable: true
+          type: number
+      required:
+      - name
+      type: object
+    ModuleOutputSpecDto:
+      properties:
+        name:
+          type: string
+        type:
+          default: string
+          type: string
+        description:
+          nullable: true
+          type: string
+        source:
+          type: string
+      required:
+      - name
+      - source
+      type: object
+    ModuleUsageExampleDto:
+      properties:
+        title:
+          type: string
+        inputs:
+          additionalProperties:
+            type: string
+          description: A map of string keys to string values.
+          type: object
+        description:
+          nullable: true
+          type: string
+      required:
+      - title
+      type: object
+    ExecuteWorkflowRequest:
+      description: Body for starting a workflow execution via the Open Platform API.
+      example:
+        inputs: ""
+        enableMonitoring: true
+      properties:
+        inputs:
+          allOf:
+          - $ref: "#/components/schemas/StringMap"
+          description: |
+            Input variables for the run, keyed by the workflow's variable names.
+        enableMonitoring:
+          default: true
+          description: Whether to record detailed monitoring events for the run.
+          type: boolean
+      type: object
+    ExecutionResponse:
+      description: Returned when an execution is accepted.
+      example:
+        executionId: executionId
+        status: status
+        workflowId: workflowId
+        startedAt: 0
+      properties:
+        executionId:
+          type: string
+        status:
+          type: string
+        workflowId:
+          type: string
+        startedAt:
+          description: Start time (epoch ms).
+          format: int64
+          type: integer
+      required:
+      - executionId
+      - startedAt
+      - status
+      - workflowId
+      type: object
+    ExecutionStatus:
+      description: Current status of an execution.
+      example:
+        executionId: executionId
+        status: PENDING
+        workflowId: workflowId
+        currentStep: currentStep
+        completedSteps: 0
+        totalSteps: 6
+        progress: 1.4658129805029452
+        startedAt: 5
+        completedAt: 5
+        error: error
+        stepResults:
+          key:
+            stepName: stepName
+            status: status
+            output: output
+            error: error
+            startedAt: 2
+            completedAt: 7
+            duration: 9
+            agentName: agentName
+            retries: 3
+            events:
+            - timestamp: 2
+              type: type
+              category: category
+              subCategory: subCategory
+              summary: summary
+              detail: detail
+              inputTokens: 4
+              outputTokens: 7
+              totalTokens: 1
+            - timestamp: 2
+              type: type
+              category: category
+              subCategory: subCategory
+              summary: summary
+              detail: detail
+              inputTokens: 4
+              outputTokens: 7
+              totalTokens: 1
+            stepType: normal
+            artifacts:
+            - id: id
+              name: name
+              path: path
+              type: type
+              size: 1
+              downloadUrl: downloadUrl
+              previewable: true
+              storageKey: storageKey
+            - id: id
+              name: name
+              path: path
+              type: type
+              size: 1
+              downloadUrl: downloadUrl
+              previewable: true
+              storageKey: storageKey
+            groupChatMessages:
+            - null
+            - null
+            iterationInfo: ""
+            delegationRecords:
+            - null
+            - null
+            parentStepName: parentStepName
+            subWorkflowName: subWorkflowName
+            producedVariables:
+              key: producedVariables
+        recoveredFailureSteps:
+        - recoveredFailureSteps
+        - recoveredFailureSteps
+        debugState: ""
+        autoResumeAttemptCount: 1
+        executingOnNode: executingOnNode
+        lastHeartbeatAt: 6
+        ownerId: ownerId
+        externalMessages: ""
+      properties:
+        executionId:
+          type: string
+        status:
+          $ref: "#/components/schemas/ExecutionStatusEnum"
+        workflowId:
+          type: string
+        currentStep:
+          nullable: true
+          type: string
+        completedSteps:
+          format: int32
+          type: integer
+        totalSteps:
+          format: int32
+          type: integer
+        progress:
+          description: "Fraction complete, 0.0–1.0."
+          format: double
+          type: number
+        startedAt:
+          format: int64
+          type: integer
+        completedAt:
+          format: int64
+          nullable: true
+          type: integer
+        error:
+          nullable: true
+          type: string
+        stepResults:
+          additionalProperties:
+            $ref: "#/components/schemas/StepResult"
+          description: Per-step results keyed by step name.
+          type: object
+        recoveredFailureSteps:
+          items:
+            type: string
+          type: array
+        debugState:
+          allOf:
+          - $ref: "#/components/schemas/JsonObject"
+          nullable: true
+        autoResumeAttemptCount:
+          format: int32
+          type: integer
+        executingOnNode:
+          nullable: true
+          type: string
+        lastHeartbeatAt:
+          format: int64
+          nullable: true
+          type: integer
+        ownerId:
+          nullable: true
+          type: string
+        externalMessages:
+          allOf:
+          - $ref: "#/components/schemas/ExecutionExternalMessageSummaryDto"
+          nullable: true
+      required:
+      - executionId
+      - startedAt
+      - status
+      - workflowId
+      type: object
+    ExecutionExternalMessageSummaryDto:
+      description: Summary of outbound third-party chat messages during a run.
+      properties:
+        count:
+          format: int32
+          type: integer
+        services:
+          items:
+            type: string
+          type: array
+        latestService:
+          nullable: true
+          type: string
+        latestDirection:
+          nullable: true
+          type: string
+        latestContent:
+          nullable: true
+          type: string
+        latestAt:
+          format: int64
+          nullable: true
+          type: integer
+        latestStepName:
+          nullable: true
+          type: string
+      type: object
+    ExecutionResult:
+      description: Terminal result of an execution.
+      example:
+        executionId: executionId
+        status: PENDING
+        workflowId: workflowId
+        stepResults:
+          key:
+            stepName: stepName
+            status: status
+            output: output
+            error: error
+            startedAt: 2
+            completedAt: 7
+            duration: 9
+            agentName: agentName
+            retries: 3
+            events:
+            - timestamp: 2
+              type: type
+              category: category
+              subCategory: subCategory
+              summary: summary
+              detail: detail
+              inputTokens: 4
+              outputTokens: 7
+              totalTokens: 1
+            - timestamp: 2
+              type: type
+              category: category
+              subCategory: subCategory
+              summary: summary
+              detail: detail
+              inputTokens: 4
+              outputTokens: 7
+              totalTokens: 1
+            stepType: normal
+            artifacts:
+            - id: id
+              name: name
+              path: path
+              type: type
+              size: 1
+              downloadUrl: downloadUrl
+              previewable: true
+              storageKey: storageKey
+            - id: id
+              name: name
+              path: path
+              type: type
+              size: 1
+              downloadUrl: downloadUrl
+              previewable: true
+              storageKey: storageKey
+            groupChatMessages:
+            - null
+            - null
+            iterationInfo: ""
+            delegationRecords:
+            - null
+            - null
+            parentStepName: parentStepName
+            subWorkflowName: subWorkflowName
+            producedVariables:
+              key: producedVariables
+        startedAt: 0
+        completedAt: 6
+        duration: 1
+        error: error
+        recoveredFailureSteps:
+        - recoveredFailureSteps
+        - recoveredFailureSteps
+        debugState: ""
+      properties:
+        executionId:
+          type: string
+        status:
+          $ref: "#/components/schemas/ExecutionStatusEnum"
+        workflowId:
+          type: string
+        stepResults:
+          additionalProperties:
+            $ref: "#/components/schemas/StepResult"
+          type: object
+        startedAt:
+          format: int64
+          type: integer
+        completedAt:
+          format: int64
+          nullable: true
+          type: integer
+        duration:
+          description: Total run duration in milliseconds.
+          format: int64
+          nullable: true
+          type: integer
+        error:
+          nullable: true
+          type: string
+        recoveredFailureSteps:
+          items:
+            type: string
+          type: array
+        debugState:
+          allOf:
+          - $ref: "#/components/schemas/JsonObject"
+          nullable: true
+      required:
+      - executionId
+      - startedAt
+      - status
+      - workflowId
+      type: object
+    StepResult:
+      description: Result of a single workflow step.
+      example:
+        stepName: stepName
+        status: status
+        output: output
+        error: error
+        startedAt: 2
+        completedAt: 7
+        duration: 9
+        agentName: agentName
+        retries: 3
+        events:
+        - timestamp: 2
+          type: type
+          category: category
+          subCategory: subCategory
+          summary: summary
+          detail: detail
+          inputTokens: 4
+          outputTokens: 7
+          totalTokens: 1
+        - timestamp: 2
+          type: type
+          category: category
+          subCategory: subCategory
+          summary: summary
+          detail: detail
+          inputTokens: 4
+          outputTokens: 7
+          totalTokens: 1
+        stepType: normal
+        artifacts:
+        - id: id
+          name: name
+          path: path
+          type: type
+          size: 1
+          downloadUrl: downloadUrl
+          previewable: true
+          storageKey: storageKey
+        - id: id
+          name: name
+          path: path
+          type: type
+          size: 1
+          downloadUrl: downloadUrl
+          previewable: true
+          storageKey: storageKey
+        groupChatMessages:
+        - null
+        - null
+        iterationInfo: ""
+        delegationRecords:
+        - null
+        - null
+        parentStepName: parentStepName
+        subWorkflowName: subWorkflowName
+        producedVariables:
+          key: producedVariables
+      properties:
+        stepName:
+          type: string
+        status:
+          type: string
+        output:
+          nullable: true
+          type: string
+        error:
+          nullable: true
+          type: string
+        startedAt:
+          format: int64
+          type: integer
+        completedAt:
+          format: int64
+          nullable: true
+          type: integer
+        duration:
+          format: int64
+          nullable: true
+          type: integer
+        agentName:
+          nullable: true
+          type: string
+        retries:
+          format: int32
+          type: integer
+        events:
+          items:
+            $ref: "#/components/schemas/AgentEventDto"
+          type: array
+        stepType:
+          default: normal
+          type: string
+        artifacts:
+          items:
+            $ref: "#/components/schemas/ArtifactDto"
+          type: array
+        groupChatMessages:
+          description: Group-chat messages emitted by the step (opaque structure).
+          items:
+            $ref: "#/components/schemas/JsonObject"
+          nullable: true
+          type: array
+        iterationInfo:
+          allOf:
+          - $ref: "#/components/schemas/JsonObject"
+          description: repeat_until iteration info (opaque structure).
+          nullable: true
+        delegationRecords:
+          description: agent_based delegation records (opaque structure).
+          items:
+            $ref: "#/components/schemas/JsonObject"
+          nullable: true
+          type: array
+        parentStepName:
+          nullable: true
+          type: string
+        subWorkflowName:
+          nullable: true
+          type: string
+        producedVariables:
+          additionalProperties:
+            type: string
+          description: A map of string keys to string values.
+          type: object
+      required:
+      - startedAt
+      - status
+      - stepName
+      type: object
+    AgentEventDto:
+      description: A single monitoring event emitted during a step.
+      example:
+        timestamp: 2
+        type: type
+        category: category
+        subCategory: subCategory
+        summary: summary
+        detail: detail
+        inputTokens: 4
+        outputTokens: 7
+        totalTokens: 1
+      properties:
+        timestamp:
+          format: int64
+          type: integer
+        type:
+          type: string
+        category:
+          type: string
+        subCategory:
+          nullable: true
+          type: string
+        summary:
+          type: string
+        detail:
+          nullable: true
+          type: string
+        inputTokens:
+          format: int32
+          nullable: true
+          type: integer
+        outputTokens:
+          format: int32
+          nullable: true
+          type: integer
+        totalTokens:
+          format: int32
+          nullable: true
+          type: integer
+      required:
+      - category
+      - summary
+      - timestamp
+      - type
+      type: object
+    CancelExecutionResponse:
+      example:
+        ok: true
+        executionId: executionId
+      properties:
+        ok:
+          type: boolean
+        executionId:
+          type: string
+      required:
+      - executionId
+      - ok
+      type: object
+    ArtifactDto:
+      description: Metadata for a single artifact produced by an execution.
+      example:
+        id: id
+        name: name
+        path: path
+        type: type
+        size: 1
+        downloadUrl: downloadUrl
+        previewable: true
+        storageKey: storageKey
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        path:
+          description: Physical storage location (node-local; prefer `downloadUrl`).
+          type: string
+        type:
+          type: string
+        size:
+          description: Size in bytes.
+          format: int64
+          type: integer
+        downloadUrl:
+          description: URL to download the artifact content.
+          type: string
+        previewable:
+          type: boolean
+        storageKey:
+          description: Backend-agnostic object key when using object storage.
+          nullable: true
+          type: string
+      required:
+      - downloadUrl
+      - id
+      - name
+      - path
+      - previewable
+      - size
+      - type
+      type: object
+    ArtifactListEnvelope:
+      example:
+        artifacts:
+        - id: id
+          name: name
+          path: path
+          type: type
+          size: 1
+          downloadUrl: downloadUrl
+          previewable: true
+          storageKey: storageKey
+        - id: id
+          name: name
+          path: path
+          type: type
+          size: 1
+          downloadUrl: downloadUrl
+          previewable: true
+          storageKey: storageKey
+        total: 0
+      properties:
+        artifacts:
+          items:
+            $ref: "#/components/schemas/ArtifactDto"
+          type: array
+        total:
+          format: int32
+          type: integer
+      required:
+      - artifacts
+      - total
+      type: object
+    ApprovalRecord:
+      description: A manual approval raised by an execution.
+      example:
+        id: id
+        executionId: executionId
+        workflowId: workflowId
+        workflowName: workflowName
+        stepName: stepName
+        ownerId: ownerId
+        status: PENDING
+        approvers:
+        - approvers
+        - approvers
+        approvalMessage: approvalMessage
+        timeout: 0
+        decidedBy: decidedBy
+        decisionComment: decisionComment
+        createdAt: 6
+        decidedAt: 1
+        expiresAt: 5
+        parentStepPath: parentStepPath
+        reviewableGroups:
+        - name: name
+          sourceVar: sourceVar
+          outputVar: outputVar
+          title: title
+          keyField: keyField
+          columns:
+          - key: key
+            label: label
+            type: string
+            editable: true
+          - key: key
+            label: label
+            type: string
+            editable: true
+          items: ""
+          itemsCount: 5
+          sourcePath: sourcePath
+        - name: name
+          sourceVar: sourceVar
+          outputVar: outputVar
+          title: title
+          keyField: keyField
+          columns:
+          - key: key
+            label: label
+            type: string
+            editable: true
+          - key: key
+            label: label
+            type: string
+            editable: true
+          items: ""
+          itemsCount: 5
+          sourcePath: sourcePath
+        editedItems:
+          key:
+          - ""
+          - ""
+      properties:
+        id:
+          type: string
+        executionId:
+          type: string
+        workflowId:
+          type: string
+        workflowName:
+          nullable: true
+          type: string
+        stepName:
+          type: string
+        ownerId:
+          type: string
+        status:
+          $ref: "#/components/schemas/ApprovalStatusEnum"
+        approvers:
+          items:
+            type: string
+          type: array
+        approvalMessage:
+          nullable: true
+          type: string
+        timeout:
+          description: Timeout in seconds.
+          format: int64
+          type: integer
+        decidedBy:
+          nullable: true
+          type: string
+        decisionComment:
+          nullable: true
+          type: string
+        createdAt:
+          format: int64
+          type: integer
+        decidedAt:
+          format: int64
+          nullable: true
+          type: integer
+        expiresAt:
+          format: int64
+          type: integer
+        parentStepPath:
+          nullable: true
+          type: string
+        reviewableGroups:
+          items:
+            $ref: "#/components/schemas/ApprovalReviewableGroup"
+          type: array
+        editedItems:
+          additionalProperties:
+            $ref: "#/components/schemas/JsonArray"
+          description: Approved item subset keyed by group name.
+          nullable: true
+          type: object
+      required:
+      - executionId
+      - id
+      - ownerId
+      - status
+      - stepName
+      - workflowId
+      type: object
+    ApprovalReviewableGroup:
+      description: A group of items to review within an approval.
+      example:
+        name: name
+        sourceVar: sourceVar
+        outputVar: outputVar
+        title: title
+        keyField: keyField
+        columns:
+        - key: key
+          label: label
+          type: string
+          editable: true
+        - key: key
+          label: label
+          type: string
+          editable: true
+        items: ""
+        itemsCount: 5
+        sourcePath: sourcePath
+      properties:
+        name:
+          type: string
+        sourceVar:
+          type: string
+        outputVar:
+          type: string
+        title:
+          nullable: true
+          type: string
+        keyField:
+          nullable: true
+          type: string
+        columns:
+          items:
+            $ref: "#/components/schemas/ReviewableActionColumnDto"
+          type: array
+        items:
+          allOf:
+          - $ref: "#/components/schemas/JsonArray"
+          description: |
+            Full item array. Note: list endpoints strip this to an empty array to reduce payload size; fetch a single approval for the full items.
+        itemsCount:
+          description: Row count; preserved even when `items` is stripped.
+          format: int32
+          type: integer
+        sourcePath:
+          nullable: true
+          type: string
+      required:
+      - name
+      - outputVar
+      - sourceVar
+      type: object
+    ReviewableActionColumnDto:
+      example:
+        key: key
+        label: label
+        type: string
+        editable: true
+      properties:
+        key:
+          type: string
+        label:
+          nullable: true
+          type: string
+        type:
+          default: string
+          type: string
+        editable:
+          type: boolean
+      required:
+      - key
+      type: object
+    ApprovalDecisionRequest:
+      description: Optional payload attached to an approve/reject decision.
+      example:
+        comment: comment
+        editedItems:
+          key:
+          - ""
+          - ""
+      properties:
+        comment:
+          nullable: true
+          type: string
+        editedItems:
+          additionalProperties:
+            $ref: "#/components/schemas/JsonArray"
+          description: |
+            Approved item subset keyed by group name. When omitted the engine uses the original items unchanged.
+          nullable: true
+          type: object
+      type: object
+    ApprovalListResponse:
+      example:
+        approvals:
+        - id: id
+          executionId: executionId
+          workflowId: workflowId
+          workflowName: workflowName
+          stepName: stepName
+          ownerId: ownerId
+          status: PENDING
+          approvers:
+          - approvers
+          - approvers
+          approvalMessage: approvalMessage
+          timeout: 0
+          decidedBy: decidedBy
+          decisionComment: decisionComment
+          createdAt: 6
+          decidedAt: 1
+          expiresAt: 5
+          parentStepPath: parentStepPath
+          reviewableGroups:
+          - name: name
+            sourceVar: sourceVar
+            outputVar: outputVar
+            title: title
+            keyField: keyField
+            columns:
+            - key: key
+              label: label
+              type: string
+              editable: true
+            - key: key
+              label: label
+              type: string
+              editable: true
+            items: ""
+            itemsCount: 5
+            sourcePath: sourcePath
+          - name: name
+            sourceVar: sourceVar
+            outputVar: outputVar
+            title: title
+            keyField: keyField
+            columns:
+            - key: key
+              label: label
+              type: string
+              editable: true
+            - key: key
+              label: label
+              type: string
+              editable: true
+            items: ""
+            itemsCount: 5
+            sourcePath: sourcePath
+          editedItems:
+            key:
+            - ""
+            - ""
+        - id: id
+          executionId: executionId
+          workflowId: workflowId
+          workflowName: workflowName
+          stepName: stepName
+          ownerId: ownerId
+          status: PENDING
+          approvers:
+          - approvers
+          - approvers
+          approvalMessage: approvalMessage
+          timeout: 0
+          decidedBy: decidedBy
+          decisionComment: decisionComment
+          createdAt: 6
+          decidedAt: 1
+          expiresAt: 5
+          parentStepPath: parentStepPath
+          reviewableGroups:
+          - name: name
+            sourceVar: sourceVar
+            outputVar: outputVar
+            title: title
+            keyField: keyField
+            columns:
+            - key: key
+              label: label
+              type: string
+              editable: true
+            - key: key
+              label: label
+              type: string
+              editable: true
+            items: ""
+            itemsCount: 5
+            sourcePath: sourcePath
+          - name: name
+            sourceVar: sourceVar
+            outputVar: outputVar
+            title: title
+            keyField: keyField
+            columns:
+            - key: key
+              label: label
+              type: string
+              editable: true
+            - key: key
+              label: label
+              type: string
+              editable: true
+            items: ""
+            itemsCount: 5
+            sourcePath: sourcePath
+          editedItems:
+            key:
+            - ""
+            - ""
+        total: 2
+        page: 7
+        size: 9
+      properties:
+        approvals:
+          items:
+            $ref: "#/components/schemas/ApprovalRecord"
+          type: array
+        total:
+          format: int32
+          type: integer
+        page:
+          format: int32
+          nullable: true
+          type: integer
+        size:
+          format: int32
+          nullable: true
+          type: integer
+      required:
+      - approvals
+      - total
+      type: object
+    WebhookRegistration:
+      description: A webhook binding an inbound trigger URL to a workflow.
+      example:
+        id: id
+        workflowId: workflowId
+        ownerId: ownerId
+        name: name
+        description: description
+        secretKey: secretKey
+        apiKeyId: apiKeyId
+        enabled: true
+        allowedSourceIps:
+        - allowedSourceIps
+        - allowedSourceIps
+        variableMapping: ""
+        createdAt: 0
+        updatedAt: 6
+        lastTriggeredAt: 1
+        triggerCount: 5
+      properties:
+        id:
+          type: string
+        workflowId:
+          type: string
+        ownerId:
+          type: string
+        name:
+          type: string
+        description:
+          nullable: true
+          type: string
+        secretKey:
+          description: Legacy HMAC-SHA256 shared secret (null for API-key webhooks).
+          nullable: true
+          type: string
+        apiKeyId:
+          description: |
+            Id of the bound API key. Trigger requests authenticate as this key (which must carry scope `WEBHOOK_TRIGGER`). Null = legacy HMAC mode.
+          nullable: true
+          type: string
+        enabled:
+          type: boolean
+        allowedSourceIps:
+          description: Source IP allow-list (exact IPs or CIDR ranges). Empty = no
+            restriction.
+          items:
+            type: string
+          type: array
+        variableMapping:
+          allOf:
+          - $ref: "#/components/schemas/StringMap"
+          description: Maps payload fields to workflow input variables.
+        createdAt:
+          format: int64
+          type: integer
+        updatedAt:
+          format: int64
+          type: integer
+        lastTriggeredAt:
+          format: int64
+          nullable: true
+          type: integer
+        triggerCount:
+          format: int64
+          type: integer
+      required:
+      - enabled
+      - id
+      - name
+      - ownerId
+      - workflowId
+      type: object
+    CreateWebhookRequest:
+      example:
+        workflowId: workflowId
+        name: name
+        description: description
+        secretKey: secretKey
+        apiKeyId: apiKeyId
+        enabled: true
+        allowedSourceIps:
+        - allowedSourceIps
+        - allowedSourceIps
+        variableMapping:
+          key: variableMapping
+      properties:
+        workflowId:
+          type: string
+        name:
+          type: string
+        description:
+          nullable: true
+          type: string
+        secretKey:
+          description: Legacy HMAC secret. Prefer `apiKeyId`.
+          nullable: true
+          type: string
+        apiKeyId:
+          description: Bind the webhook to this API key (preferred).
+          nullable: true
+          type: string
+        enabled:
+          nullable: true
+          type: boolean
+        allowedSourceIps:
+          items:
+            type: string
+          type: array
+        variableMapping:
+          additionalProperties:
+            type: string
+          description: A map of string keys to string values.
+          type: object
+      required:
+      - name
+      - workflowId
+      type: object
+    UpdateWebhookRequest:
+      description: |
+        Partial update. Only fields present are changed. `null` values are ignored except `clearApiKeyId`, which detaches a bound API key.
+      example:
+        name: name
+        description: description
+        secretKey: secretKey
+        apiKeyId: apiKeyId
+        clearApiKeyId: true
+        enabled: true
+        allowedSourceIps:
+        - allowedSourceIps
+        - allowedSourceIps
+        variableMapping:
+          key: variableMapping
+      properties:
+        name:
+          nullable: true
+          type: string
+        description:
+          nullable: true
+          type: string
+        secretKey:
+          nullable: true
+          type: string
+        apiKeyId:
+          nullable: true
+          type: string
+        clearApiKeyId:
+          description: Pass `true` to clear `apiKeyId` and switch to legacy HMAC auth.
+          nullable: true
+          type: boolean
+        enabled:
+          nullable: true
+          type: boolean
+        allowedSourceIps:
+          items:
+            type: string
+          nullable: true
+          type: array
+        variableMapping:
+          additionalProperties:
+            type: string
+          nullable: true
+          type: object
+      type: object
+    WebhookTriggerPayload:
+      additionalProperties: true
+      description: |
+        Arbitrary JSON body for a webhook trigger. Its fields are mapped to workflow inputs according to the webhook's `variableMapping`.
+      type: object
+    WebhookTriggerResponse:
+      description: Returned when a webhook successfully starts an execution.
+      example:
+        executionId: executionId
+        webhookId: webhookId
+        workflowId: workflowId
+        status: status
+        startedAt: 0
+      properties:
+        executionId:
+          type: string
+        webhookId:
+          type: string
+        workflowId:
+          type: string
+        status:
+          type: string
+        startedAt:
+          format: int64
+          type: integer
+      required:
+      - executionId
+      - startedAt
+      - status
+      - webhookId
+      - workflowId
+      type: object
+    ApprovalWebhookRequest:
+      description: Body for recording an approval decision via webhook.
+      example:
+        approvalId: approvalId
+        decision: approve
+        comment: comment
+      properties:
+        approvalId:
+          type: string
+        decision:
+          enum:
+          - approve
+          - reject
+          type: string
+        comment:
+          nullable: true
+          type: string
+      required:
+      - approvalId
+      - decision
+      type: object
+    ApprovalWebhookResult:
+      description: |
+        Result of an approval webhook. On success `ok` is true and the decision is echoed back; on failure `ok` is false with an `error` message.
+      example:
+        ok: true
+        approvalId: approvalId
+        decision: decision
+        error: error
+      properties:
+        ok:
+          type: boolean
+        approvalId:
+          type: string
+        decision:
+          type: string
+        error:
+          type: string
+      required:
+      - ok
+      type: object
+    WebhookStatsResponse:
+      description: Time-bucketed delivery statistics for a webhook.
+      example:
+        range: range
+        granularity: granularity
+        from: 0
+        to: 6
+        total: 1
+        succeeded: 5
+        failed: 5
+        successRate: 2.3021358869347655
+        failureRate: 7.061401241503109
+        lifetimeTotal: 9
+        lastTriggeredAt: 3
+        avgDurationMs: 2.027123023002322
+        p95DurationMs: 4
+        avgPayloadBytes: 7.386281948385884
+        peakBucket: ""
+        points:
+        - bucketStart: 1
+          bucketEnd: 1
+          total: 1
+          succeeded: 6
+          failed: 7
+        - bucketStart: 1
+          bucketEnd: 1
+          total: 1
+          succeeded: 6
+          failed: 7
+        failuresByReason:
+        - key: key
+          label: label
+          count: 1
+          percentage: 4.965218492984954
+        - key: key
+          label: label
+          count: 1
+          percentage: 4.965218492984954
+        statusCodes:
+        - key: key
+          label: label
+          count: 1
+          percentage: 4.965218492984954
+        - key: key
+          label: label
+          count: 1
+          percentage: 4.965218492984954
+        authModes:
+        - key: key
+          label: label
+          count: 1
+          percentage: 4.965218492984954
+        - key: key
+          label: label
+          count: 1
+          percentage: 4.965218492984954
+        topClientIps:
+        - key: key
+          label: label
+          count: 1
+          percentage: 4.965218492984954
+        - key: key
+          label: label
+          count: 1
+          percentage: 4.965218492984954
+        topUserAgents:
+        - key: key
+          label: label
+          count: 1
+          percentage: 4.965218492984954
+        - key: key
+          label: label
+          count: 1
+          percentage: 4.965218492984954
+        recentEvents:
+        - id: id
+          createdAt: 5
+          outcome: outcome
+          statusCode: 9
+          message: message
+          failureReason: failureReason
+          executionId: executionId
+          durationMs: 9
+          payloadBytes: 6
+          clientIp: clientIp
+          userAgent: userAgent
+          requestId: requestId
+          eventType: eventType
+          authMode: authMode
+        - id: id
+          createdAt: 5
+          outcome: outcome
+          statusCode: 9
+          message: message
+          failureReason: failureReason
+          executionId: executionId
+          durationMs: 9
+          payloadBytes: 6
+          clientIp: clientIp
+          userAgent: userAgent
+          requestId: requestId
+          eventType: eventType
+          authMode: authMode
+      properties:
+        range:
+          description: The reported window key (e.g. `7d`).
+          type: string
+        granularity:
+          description: The bucket size (e.g. `day`).
+          type: string
+        from:
+          format: int64
+          type: integer
+        to:
+          format: int64
+          type: integer
+        total:
+          format: int64
+          type: integer
+        succeeded:
+          format: int64
+          type: integer
+        failed:
+          format: int64
+          type: integer
+        successRate:
+          format: double
+          type: number
+        failureRate:
+          format: double
+          type: number
+        lifetimeTotal:
+          format: int64
+          type: integer
+        lastTriggeredAt:
+          format: int64
+          nullable: true
+          type: integer
+        avgDurationMs:
+          format: double
+          nullable: true
+          type: number
+        p95DurationMs:
+          format: int64
+          nullable: true
+          type: integer
+        avgPayloadBytes:
+          format: double
+          nullable: true
+          type: number
+        peakBucket:
+          allOf:
+          - $ref: "#/components/schemas/WebhookStatsPoint"
+          nullable: true
+        points:
+          items:
+            $ref: "#/components/schemas/WebhookStatsPoint"
+          type: array
+        failuresByReason:
+          items:
+            $ref: "#/components/schemas/WebhookStatsBreakdownItem"
+          type: array
+        statusCodes:
+          items:
+            $ref: "#/components/schemas/WebhookStatsBreakdownItem"
+          type: array
+        authModes:
+          items:
+            $ref: "#/components/schemas/WebhookStatsBreakdownItem"
+          type: array
+        topClientIps:
+          items:
+            $ref: "#/components/schemas/WebhookStatsBreakdownItem"
+          type: array
+        topUserAgents:
+          items:
+            $ref: "#/components/schemas/WebhookStatsBreakdownItem"
+          type: array
+        recentEvents:
+          items:
+            $ref: "#/components/schemas/WebhookStatsRecentEvent"
+          type: array
+      required:
+      - failed
+      - failureRate
+      - from
+      - granularity
+      - lifetimeTotal
+      - points
+      - range
+      - succeeded
+      - successRate
+      - to
+      - total
+      type: object
+    WebhookStatsPoint:
+      example:
+        bucketStart: 1
+        bucketEnd: 1
+        total: 1
+        succeeded: 6
+        failed: 7
+      properties:
+        bucketStart:
+          format: int64
+          type: integer
+        bucketEnd:
+          format: int64
+          type: integer
+        total:
+          format: int64
+          type: integer
+        succeeded:
+          format: int64
+          type: integer
+        failed:
+          format: int64
+          type: integer
+      required:
+      - bucketEnd
+      - bucketStart
+      - failed
+      - succeeded
+      - total
+      type: object
+    WebhookStatsBreakdownItem:
+      example:
+        key: key
+        label: label
+        count: 1
+        percentage: 4.965218492984954
+      properties:
+        key:
+          type: string
+        label:
+          type: string
+        count:
+          format: int64
+          type: integer
+        percentage:
+          format: double
+          type: number
+      required:
+      - count
+      - key
+      - label
+      - percentage
+      type: object
+    WebhookStatsRecentEvent:
+      example:
+        id: id
+        createdAt: 5
+        outcome: outcome
+        statusCode: 9
+        message: message
+        failureReason: failureReason
+        executionId: executionId
+        durationMs: 9
+        payloadBytes: 6
+        clientIp: clientIp
+        userAgent: userAgent
+        requestId: requestId
+        eventType: eventType
+        authMode: authMode
+      properties:
+        id:
+          type: string
+        createdAt:
+          format: int64
+          type: integer
+        outcome:
+          type: string
+        statusCode:
+          format: int32
+          nullable: true
+          type: integer
+        message:
+          nullable: true
+          type: string
+        failureReason:
+          nullable: true
+          type: string
+        executionId:
+          nullable: true
+          type: string
+        durationMs:
+          format: int64
+          nullable: true
+          type: integer
+        payloadBytes:
+          format: int64
+          nullable: true
+          type: integer
+        clientIp:
+          nullable: true
+          type: string
+        userAgent:
+          nullable: true
+          type: string
+        requestId:
+          nullable: true
+          type: string
+        eventType:
+          nullable: true
+          type: string
+        authMode:
+          nullable: true
+          type: string
+      required:
+      - createdAt
+      - id
+      - outcome
+      type: object
+    PaginatedWorkflows:
+      description: A page of workflows.
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/WorkflowDto"
+          type: array
+        total:
+          format: int32
+          type: integer
+        page:
+          format: int32
+          type: integer
+        size:
+          format: int32
+          type: integer
+      required:
+      - items
+      - page
+      - size
+      - total
+      type: object
+    WorkflowListEnvelope:
+      description: Un-paginated workflow list (returned when no page/size is sent).
+      example:
+        workflows:
+        - id: id
+          name: name
+          version: version
+          description: description
+          ownerId: ownerId
+          variables:
+            key: variables
+          variable_types:
+            key: variable_types
+          variable_tags:
+            key: variable_tags
+          agents:
+            key: ""
+          workflow:
+          - null
+          - null
+          errorHandling: ""
+          timeout: ""
+          directoryIsolation: ""
+          concurrency: ""
+          knowledgeBase: ""
+          globalAgent: ""
+          codePreamble:
+            key: ""
+          createdAt: 0
+          updatedAt: 6
+          tags:
+          - tags
+          - tags
+          category: category
+          folderPath: folderPath
+          module: ""
+          permissions: ""
+          recovery: ""
+          proxy: ""
+          marketplaceLink: ""
+          sourceTemplateId: sourceTemplateId
+          sourceTemplateVersion: sourceTemplateVersion
+        - id: id
+          name: name
+          version: version
+          description: description
+          ownerId: ownerId
+          variables:
+            key: variables
+          variable_types:
+            key: variable_types
+          variable_tags:
+            key: variable_tags
+          agents:
+            key: ""
+          workflow:
+          - null
+          - null
+          errorHandling: ""
+          timeout: ""
+          directoryIsolation: ""
+          concurrency: ""
+          knowledgeBase: ""
+          globalAgent: ""
+          codePreamble:
+            key: ""
+          createdAt: 0
+          updatedAt: 6
+          tags:
+          - tags
+          - tags
+          category: category
+          folderPath: folderPath
+          module: ""
+          permissions: ""
+          recovery: ""
+          proxy: ""
+          marketplaceLink: ""
+          sourceTemplateId: sourceTemplateId
+          sourceTemplateVersion: sourceTemplateVersion
+        total: 1
+      properties:
+        workflows:
+          items:
+            $ref: "#/components/schemas/WorkflowDto"
+          type: array
+        total:
+          format: int32
+          type: integer
+      required:
+      - total
+      - workflows
+      type: object
+    PaginatedExecutions:
+      description: A page of executions.
+      example:
+        items:
+        - executionId: executionId
+          status: PENDING
+          workflowId: workflowId
+          currentStep: currentStep
+          completedSteps: 0
+          totalSteps: 6
+          progress: 1.4658129805029452
+          startedAt: 5
+          completedAt: 5
+          error: error
+          stepResults:
+            key:
+              stepName: stepName
+              status: status
+              output: output
+              error: error
+              startedAt: 2
+              completedAt: 7
+              duration: 9
+              agentName: agentName
+              retries: 3
+              events:
+              - timestamp: 2
+                type: type
+                category: category
+                subCategory: subCategory
+                summary: summary
+                detail: detail
+                inputTokens: 4
+                outputTokens: 7
+                totalTokens: 1
+              - timestamp: 2
+                type: type
+                category: category
+                subCategory: subCategory
+                summary: summary
+                detail: detail
+                inputTokens: 4
+                outputTokens: 7
+                totalTokens: 1
+              stepType: normal
+              artifacts:
+              - id: id
+                name: name
+                path: path
+                type: type
+                size: 1
+                downloadUrl: downloadUrl
+                previewable: true
+                storageKey: storageKey
+              - id: id
+                name: name
+                path: path
+                type: type
+                size: 1
+                downloadUrl: downloadUrl
+                previewable: true
+                storageKey: storageKey
+              groupChatMessages:
+              - null
+              - null
+              iterationInfo: ""
+              delegationRecords:
+              - null
+              - null
+              parentStepName: parentStepName
+              subWorkflowName: subWorkflowName
+              producedVariables:
+                key: producedVariables
+          recoveredFailureSteps:
+          - recoveredFailureSteps
+          - recoveredFailureSteps
+          debugState: ""
+          autoResumeAttemptCount: 1
+          executingOnNode: executingOnNode
+          lastHeartbeatAt: 6
+          ownerId: ownerId
+          externalMessages: ""
+        - executionId: executionId
+          status: PENDING
+          workflowId: workflowId
+          currentStep: currentStep
+          completedSteps: 0
+          totalSteps: 6
+          progress: 1.4658129805029452
+          startedAt: 5
+          completedAt: 5
+          error: error
+          stepResults:
+            key:
+              stepName: stepName
+              status: status
+              output: output
+              error: error
+              startedAt: 2
+              completedAt: 7
+              duration: 9
+              agentName: agentName
+              retries: 3
+              events:
+              - timestamp: 2
+                type: type
+                category: category
+                subCategory: subCategory
+                summary: summary
+                detail: detail
+                inputTokens: 4
+                outputTokens: 7
+                totalTokens: 1
+              - timestamp: 2
+                type: type
+                category: category
+                subCategory: subCategory
+                summary: summary
+                detail: detail
+                inputTokens: 4
+                outputTokens: 7
+                totalTokens: 1
+              stepType: normal
+              artifacts:
+              - id: id
+                name: name
+                path: path
+                type: type
+                size: 1
+                downloadUrl: downloadUrl
+                previewable: true
+                storageKey: storageKey
+              - id: id
+                name: name
+                path: path
+                type: type
+                size: 1
+                downloadUrl: downloadUrl
+                previewable: true
+                storageKey: storageKey
+              groupChatMessages:
+              - null
+              - null
+              iterationInfo: ""
+              delegationRecords:
+              - null
+              - null
+              parentStepName: parentStepName
+              subWorkflowName: subWorkflowName
+              producedVariables:
+                key: producedVariables
+          recoveredFailureSteps:
+          - recoveredFailureSteps
+          - recoveredFailureSteps
+          debugState: ""
+          autoResumeAttemptCount: 1
+          executingOnNode: executingOnNode
+          lastHeartbeatAt: 6
+          ownerId: ownerId
+          externalMessages: ""
+        total: 7
+        page: 1
+        size: 4
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/ExecutionStatus"
+          type: array
+        total:
+          format: int32
+          type: integer
+        page:
+          format: int32
+          type: integer
+        size:
+          format: int32
+          type: integer
+      required:
+      - items
+      - page
+      - size
+      - total
+      type: object
+    PaginatedWebhooks:
+      description: A page of webhooks.
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/WebhookRegistration"
+          type: array
+        total:
+          format: int32
+          type: integer
+        page:
+          format: int32
+          type: integer
+        size:
+          format: int32
+          type: integer
+      required:
+      - items
+      - page
+      - size
+      - total
+      type: object
+    listWorkflows_200_response:
+      oneOf:
+      - $ref: "#/components/schemas/WorkflowListEnvelope"
+      - $ref: "#/components/schemas/PaginatedWorkflows"
+    listWebhooks_200_response:
+      oneOf:
+      - items:
+          $ref: "#/components/schemas/WebhookRegistration"
+        type: array
+      - $ref: "#/components/schemas/PaginatedWebhooks"
+  securitySchemes:
+    ApiKeyAuth:
+      bearerFormat: dyk_<id>_<secret>
+      description: |
+        Open Platform API key presented as a bearer token, e.g. `Authorization: Bearer dyk_<id>_<secret>`.
+      scheme: bearer
+      type: http
+    ApiKeyHeader:
+      description: Open Platform API key presented in the `X-API-Key` header.
+      in: header
+      name: X-API-Key
+      type: apiKey
+    ApiKeyQuery:
+      description: |
+        Open Platform API key presented as the `api_key` query parameter. Use only when headers cannot be set (e.g. one-click links); avoid otherwise since query strings are more easily logged.
+      in: query
+      name: api_key
+      type: apiKey
+    WebhookSignature:
+      description: |
+        Legacy per-webhook HMAC-SHA256 signature of the raw request body, hex encoded. Only accepted by webhook trigger endpoints whose webhook is configured with a `secretKey`.
+      in: header
+      name: X-Webhook-Signature
+      type: apiKey
+    SessionAuth:
+      description: |
+        Interactive-session credential (JWT) issued by the sign-in flow, or an admin service-account API key. Required by the webhook management endpoints. Narrowly-scoped Open Platform keys are NOT accepted here.
+      scheme: bearer
+      type: http
+
